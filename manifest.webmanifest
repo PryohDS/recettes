@@ -1,0 +1,14 @@
+{
+  "name": "Le carnet de recettes",
+  "short_name": "Recettes",
+  "description": "Dicter une recette, joindre une photo et créer la fiche dans OneNote",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf6f9",
+  "theme_color": "#5a2448",
+  "lang": "fr",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
