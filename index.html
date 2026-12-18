@@ -73,6 +73,8 @@
   #recipeView .secret p:not(.kicker) { font-family:var(--title); font-style:italic; margin:4px 0 0; line-height:1.45; }
   #recipeView .date { text-align:center; color:var(--mute); font-style:italic; font-size:.8rem; margin:18px 0 0; }
 
+  .howto { margin:16px 0 14px; padding-left:20px; line-height:1.5; font-size:.95rem; }
+  .howto li { margin-bottom:4px; }
   .hidden { display:none !important; }
 
   /* Réglages */
@@ -150,6 +152,21 @@
       <p class="kicker">Étape 3</p>
       <h2>Créer la fiche</h2>
       <button class="btn" id="btnStructure"><span data-i="sparkle"></span>Mettre en forme</button>
+      <!-- Mode abonnement (sans clé API) : aller-retour par copier-coller avec l'appli Claude -->
+      <div id="pasteBox" class="hidden">
+        <ol class="howto">
+          <li>Dans Claude, <b>collez</b> le message (s'il n'est pas déjà rempli) et envoyez-le.</li>
+          <li>Sous la réponse de Claude, touchez <b>Copier</b>.</li>
+          <li>Revenez ici et touchez le bouton ci-dessous.</li>
+        </ol>
+        <button class="btn" id="btnPaste"><span data-i="paste"></span>Coller la réponse de Claude</button>
+        <label for="answer" class="kicker">Ou collez la réponse ici</label>
+        <textarea id="answer" style="min-height:90px" placeholder="Appui long dans ce champ, puis « Coller »"></textarea>
+        <div class="row">
+          <button class="btn alt" id="btnReopen">Rouvrir Claude</button>
+          <button class="btn alt" id="btnUseAnswer">Valider</button>
+        </div>
+      </div>
       <div id="recipeView" class="hidden"></div>
       <button class="btn hidden" id="btnSend" style="margin-top:20px"><span data-i="send"></span>Enregistrer dans Drive</button>
     </section>
@@ -173,8 +190,9 @@
   <h2>Réglages</h2>
   <label for="setClientId" class="kicker">ID client OAuth Google</label>
   <input type="text" id="setClientId" placeholder="123456-abc.apps.googleusercontent.com">
-  <label for="setApiKey" class="kicker">Clé API Claude</label>
-  <input type="password" id="setApiKey" placeholder="sk-ant-...">
+  <label for="setApiKey" class="kicker">Clé API Claude (facultative)</label>
+  <input type="password" id="setApiKey" placeholder="Laisser vide : abonnement Claude">
+  <p class="hint">Sans clé, la mise en forme passe par votre appli Claude (copier-coller), sans frais en plus de l'abonnement. Avec une clé, elle est automatique.</p>
   <label for="setFolder" class="kicker">Dossier dans Google Drive</label>
   <input type="text" id="setFolder" placeholder="Recettes">
   <p class="hint">Ces réglages restent uniquement sur ce téléphone.</p>
@@ -204,6 +222,7 @@ const ICONS = {
   book: '<path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2"/><circle cx="12" cy="12" r="6.6"/>',
   leaf: '<path d="M4 20C4 10 10 4 20 4c0 10-6 16-16 16zM4 20L14 10M9 15h4M11 12v-3"/>',
+  paste: '<rect x="5.5" y="4.5" width="13" height="16.5" rx="1.5"/><path d="M9 4.5V3h6v1.5M9 10h6M9 13.5h6M9 17h4"/>',
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 document.querySelectorAll("[data-i]").forEach(el => { el.outerHTML = icon(el.dataset.i); });
@@ -358,12 +377,12 @@ const toDataUrl = blob => new Promise(r => { const fr = new FileReader(); fr.onl
 // ---------- Brouillon (survit à la redirection de connexion Google) ----------
 async function saveDraft() {
   try {
-    sessionStorage.setItem("rec_draft", JSON.stringify({ txt: $("txt").value, recipe, photo: photoBlob ? await toDataUrl(photoBlob) : null }));
-  } catch { /* photo trop lourde pour le stockage : on garde au moins le texte */ sessionStorage.setItem("rec_draft", JSON.stringify({ txt: $("txt").value, recipe })); }
+    localStorage.setItem("rec_draft", JSON.stringify({ txt: $("txt").value, recipe, photo: photoBlob ? await toDataUrl(photoBlob) : null }));
+  } catch { /* photo trop lourde pour le stockage : on garde au moins le texte */ localStorage.setItem("rec_draft", JSON.stringify({ txt: $("txt").value, recipe })); }
 }
-$("txt").addEventListener("input", () => sessionStorage.setItem("rec_draft", JSON.stringify({ ...JSON.parse(sessionStorage.getItem("rec_draft") || "{}"), txt: $("txt").value })));
+$("txt").addEventListener("input", () => localStorage.setItem("rec_draft", JSON.stringify({ ...JSON.parse(localStorage.getItem("rec_draft") || "{}"), txt: $("txt").value })));
 async function restoreDraft() {
-  const d = JSON.parse(sessionStorage.getItem("rec_draft") || "{}");
+  const d = JSON.parse(localStorage.getItem("rec_draft") || "{}");
   $("txt").value = d.txt || "";
   if (d.photo) { photoBlob = await (await fetch(d.photo)).blob(); showPhoto(); }
   if (d.recipe) { recipe = clean(d.recipe); renderRecipe(); }
@@ -394,12 +413,62 @@ const SCHEMA = {
   },
 };
 
+const SYSTEM = "Tu transformes une recette dictée à voix haute (transcription brute, sans ponctuation fiable, avec hésitations) en fiche recette claire en français. Corrige les erreurs évidentes de reconnaissance vocale, reste fidèle à la dictée : n'invente aucun ingrédient, quantité, temps, nombre de portions, étape ou astuce, et n'ajoute aucune phrase d'ambiance ou de description (« un dessert gourmand… »). Seule exception : les saisons, que tu déduis des fruits et légumes. Si une information n'est pas mentionnée, mets une chaîne vide (ou une liste vide) : n'écris jamais « non précisé », « inconnu » ou « - ».";
+
+// ---------- Mode abonnement : la mise en forme se fait dans l'appli Claude (copier-coller) ----------
+function chatPrompt(text) {
+  const fields = Object.entries(SCHEMA.properties).map(([k, p]) => {
+    let t = "texte";
+    if (p.enum) t = "une valeur parmi : " + p.enum.join(", ");
+    else if (p.type === "array" && p.items.enum) t = "liste de valeurs parmi : " + p.items.enum.join(", ");
+    else if (p.type === "array" && p.items.type === "object") t = 'liste d\'objets {"quantite": texte, "nom": texte} (quantite : ' + p.items.properties.quantite.description + ")";
+    else if (p.type === "array") t = "liste de textes";
+    return `- "${k}" : ${t}${p.description ? ". " + p.description : ""}`;
+  }).join("\n");
+  return `${SYSTEM}
+
+Réponds UNIQUEMENT par un objet JSON valide dans un seul bloc de code, sans aucun texte avant ou après, sans artifact ni fichier. Tous les champs sont obligatoires :
+${fields}
+
+Recette dictée :
+"""
+${text}
+"""`;
+}
+const openClaude = prompt => {
+  navigator.clipboard?.writeText(prompt).catch(() => {});
+  window.open("https://claude.ai/new?q=" + encodeURIComponent(prompt), "_blank");
+};
+const waiting = on => { $("pasteBox").classList.toggle("hidden", !on); $("btnStructure").classList.toggle("alt", on); on ? S.set("wait", "1") : S.del("wait"); };
+function useAnswer(t) {
+  const s = t.indexOf("{"), e = t.lastIndexOf("}");
+  try {
+    if (s < 0 || e <= s) throw 0;
+    recipe = clean(JSON.parse(t.slice(s, e + 1)));
+  } catch {
+    return status("Je ne trouve pas la fiche dans ce texte. Dans Claude, touchez « Copier » sous sa réponse, puis réessayez.", "err");
+  }
+  waiting(false); $("answer").value = "";
+  renderRecipe(); saveDraft(); status("Vérifiez la fiche puis enregistrez-la.", "ok");
+}
+$("btnPaste").onclick = async () => {
+  try { useAnswer(await navigator.clipboard.readText()); }
+  catch { status("Le téléphone n'a pas autorisé la lecture du presse-papiers : collez la réponse dans le champ ci-dessous.", "info"); $("answer").focus(); }
+};
+$("btnUseAnswer").onclick = () => useAnswer($("answer").value);
+$("btnReopen").onclick = () => openClaude(chatPrompt($("txt").value.trim()));
+if (!cfg().apiKey) setBtn("btnStructure", "sparkle", "Mettre en forme avec Claude");
+if (S.get("wait")) waiting(true);
+
 let recipe = null;
 $("btnStructure").onclick = async () => {
   const text = $("txt").value.trim();
   if (!text) return status("Dictez d'abord votre recette.", "err");
   const { apiKey } = cfg();
-  if (!apiKey) { status("Ajoutez votre clé API Claude dans les réglages.", "err"); return openSettings(); }
+  if (!apiKey) {
+    openClaude(chatPrompt(text)); waiting(true); saveDraft();
+    return status("Message copié. Envoyez-le dans Claude, copiez sa réponse, puis revenez ici.", "info");
+  }
   $("btnStructure").disabled = true; status("Mise en forme en cours…", "info");
   try {
     const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
@@ -409,7 +478,7 @@ $("btnStructure").onclick = async () => {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-      system: "Tu transformes une recette dictée à voix haute (transcription brute, sans ponctuation fiable, avec hésitations) en fiche recette claire en français. Corrige les erreurs évidentes de reconnaissance vocale, reste fidèle à la dictée : n'invente aucun ingrédient, quantité, temps, nombre de portions, étape ou astuce, et n'ajoute aucune phrase d'ambiance ou de description (« un dessert gourmand… »). Seule exception : les saisons, que tu déduis des fruits et légumes. Si une information n'est pas mentionnée, mets une chaîne vide (ou une liste vide) : n'écris jamais « non précisé », « inconnu » ou « - ».",
+      system: SYSTEM,
       messages: [{ role: "user", content: text }],
     });
     if (msg.stop_reason === "refusal") throw new Error("La demande a été refusée par le modèle.");
@@ -591,7 +660,7 @@ $("btnSend").onclick = async () => {
     const doc = await upload(meta, new Blob([html], { type: "text/html" }), "text/html; charset=UTF-8");
     status("« " + recipe.titre + " » est enregistrée dans votre carnet.", "ok");
     const a = document.createElement("a"); a.href = doc.webViewLink; a.textContent = "Ouvrir"; $("status").appendChild(a);
-    recipe = null; photoBlob = null; $("txt").value = ""; sessionStorage.removeItem("rec_draft");
+    recipe = null; photoBlob = null; $("txt").value = ""; localStorage.removeItem("rec_draft");
     showPhoto(); $("recipeView").classList.add("hidden"); $("btnSend").classList.add("hidden");
   } catch (e) { if (!e.message.startsWith("Reconnexion")) status("Erreur Drive : " + e.message, "err"); }
   finally { $("btnSend").disabled = false; }
@@ -647,6 +716,29 @@ readTokenFromUrl();
 refreshWho();
 await restoreDraft();
 showTab(sessionStorage.getItem("rec_tab") || "new");
+readRecipeFromUrl();
+addEventListener("hashchange", readRecipeFromUrl); // carnet déjà ouvert quand on touche le lien
+
+// Fiche envoyée par le projet Claude : lien …/recettes/#r=<JSON en base64url> (ou #j=<JSON encodé pour URL>)
+function readRecipeFromUrl() {
+  const m = location.hash.match(/^#([rj])=(.+)$/s);
+  if (!m) return;
+  history.replaceState(null, "", redirectUri);
+  try {
+    let json;
+    if (m[1] === "r") {
+      const b = m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/]/g, "");
+      json = new TextDecoder().decode(Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), c => c.charCodeAt(0)));
+    } else json = decodeURIComponent(m[2]);
+    recipe = clean(JSON.parse(json));
+  } catch {
+    return status("Le lien envoyé par Claude est abîmé. Demandez-lui : « refais le lien », puis touchez-le à nouveau.", "err");
+  }
+  // Nouvelle recette : on repart d'une page propre (pas de photo ni de dictée d'une recette précédente)
+  photoBlob = null; showPhoto(); $("txt").value = ""; waiting(false);
+  showTab("new"); renderRecipe(); saveDraft();
+  status("Fiche reçue de Claude. Ajoutez une photo si vous voulez, puis touchez « Enregistrer dans Drive ».", "ok");
+}
 </script>
 </body>
 </html>
